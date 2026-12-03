@@ -12,6 +12,7 @@ Works with spec-compliant projectors and with the XGIMI beta PJLink firmware, wh
   * pads LAMP with a trailing space, NAME with U+00A0, SVER with a line feed -> normalised
   * writes the resolution as "3840X2160"         -> lower-cased
   * has a hidden "LKUP" query that returns the MAC address
+  * answers a UDP search on the PJLink port of the sender, not on its source port
 """
 from __future__ import annotations
 
@@ -214,6 +215,46 @@ class PJLinkClient:
     async def volume_step(self, up: bool) -> None:
         """One step up or down (Class 2 SVOL). PJLink has no way to read the level."""
         await self.command("SVOL", "1" if up else "0", cls="2")
+
+
+@dataclass(frozen=True)
+class Discovered:
+    host: str
+    mac: str | None
+
+
+async def search(addresses: list[str], wait: float = 2.0, port: int = DEFAULT_PORT,
+                 listen_port: int | None = None) -> list[Discovered]:
+    """PJLink Class 2 search: send "%2SRCH" to `addresses` (broadcast addresses), collect
+    the "%2ACKN=<MAC>" replies.
+
+    A projector answers to the PJLink port on the sender's IP, not to the source port of
+    the search, so UDP `listen_port` (the PJLink port, 4352) must be free on this machine.
+    When it is not, or nobody answers within `wait` seconds, the result is empty. It only
+    reaches projectors on the same subnet.
+    """
+    found: dict[str, Discovered] = {}
+
+    class Listener(asyncio.DatagramProtocol):
+        def datagram_received(self, data: bytes, addr: tuple[str, int]) -> None:
+            text = data.decode("ascii", "replace").strip()
+            if text[:7].upper() != "%2ACKN=":
+                return                      # e.g. our own broadcast coming back
+            mac = text[7:].strip().lower()
+            found.setdefault(addr[0], Discovered(addr[0], mac if _MAC.fullmatch(mac) else None))
+
+    try:
+        transport, _ = await asyncio.get_running_loop().create_datagram_endpoint(
+            Listener, local_addr=("0.0.0.0", listen_port or port), allow_broadcast=True)
+    except OSError:
+        return []
+    try:
+        for address in addresses:
+            transport.sendto(b"%2SRCH\r", (address, port))
+        await asyncio.sleep(wait)
+    finally:
+        transport.close()
+    return list(found.values())
 
 
 class InputTracker:

@@ -1,6 +1,7 @@
 """Home Assistant tests: the integration against the fake projector on 127.0.0.1."""
 import pathlib
 import sys
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -16,6 +17,14 @@ from custom_components.xgimi_pjlink.const import DOMAIN  # noqa: E402
 @pytest.fixture(autouse=True)
 def _integration(enable_custom_integrations, socket_enabled):
     """Load custom_components and allow the localhost connection to the fake projector."""
+
+
+@pytest.fixture(autouse=True)
+def discover():
+    """The network search of the config flow; finds nothing unless a test says so."""
+    with patch("custom_components.xgimi_pjlink.config_flow.async_discover",
+               AsyncMock(return_value=[])) as search:
+        yield search
 
 
 @pytest.fixture

@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "XGIMI projector (PJLink)",
-        "description": "Turn on PJLink on the projector first (Settings > beta features).",
+        "description": "Turn on PJLink on the projector first (Settings > beta features). If Home Assistant finds the projector on your network, its address is already filled in.",
         "data": {
           "host": "Projector IP address",
           "port": "PJLink port"
@@ -11,7 +11,7 @@
       },
       "reconfigure": {
         "title": "Change the projector address",
-        "description": "Use this when the projector got a new IP address.",
+        "description": "Use this when the projector got a new IP address. If Home Assistant finds the projector on your network, the new address is already filled in.",
         "data": {
           "host": "Projector IP address",
           "port": "PJLink port"

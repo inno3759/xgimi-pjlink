@@ -13,6 +13,8 @@ dispatch rules of its PJLink server.
   * SVER contains a line feed, IRES uses an upper-case X, LAMP ends with a space
   * a hidden "LKUP" command answers "%2ERST=<MAC>"
   * in standby only POWR works; every other known command answers ERR3
+  * UDP search: any datagram is answered at once with "%2ACKN=<MAC>", sent to the sender's
+    IP on the PJLink port itself, not to the datagram's source port (`start_search`)
   * around power and input changes some queries get no reply for a few seconds
     (set `unanswered`), and "%1POWR ?" keeps the old state for 5-8 s (`power_report_lag`)
 """
@@ -44,6 +46,8 @@ class FakeProjector:
         self.log: list[str] = []
         self.server: asyncio.base_events.Server | None = None
         self.port = 0
+        self.searches: list[bytes] = []      # datagrams received by the search responder
+        self._search: asyncio.DatagramTransport | None = None
 
     def reply(self, line: str) -> str | None:
         if len(line) < 7:
@@ -130,7 +134,26 @@ class FakeProjector:
         self.port = self.server.sockets[0].getsockname()[1]
         return self.port
 
+    async def start_search(self, reply_port: int, host: str = "127.0.0.1", port: int = 0) -> int:
+        """Answer searches on UDP `port`; replies go to `reply_port` on the sender's IP.
+
+        On a real projector both are 4352. A test on one machine needs two numbers.
+        """
+        fake = self
+
+        class Responder(asyncio.DatagramProtocol):
+            def datagram_received(self, data: bytes, addr: tuple[str, int]) -> None:
+                fake.searches.append(data)
+                fake._search.sendto(f"%2ACKN={fake.mac}\r".encode(), (addr[0], reply_port))
+
+        loop = asyncio.get_running_loop()
+        self._search, _ = await loop.create_datagram_endpoint(Responder, local_addr=(host, port))
+        return self._search.get_extra_info("sockname")[1]
+
     async def stop(self) -> None:
+        if self._search:
+            self._search.close()
+            self._search = None
         if self.server:
             self.server.close()
             await self.server.wait_closed()

@@ -1,4 +1,6 @@
 from datetime import timedelta
+from ipaddress import IPv4Address
+from unittest.mock import AsyncMock, patch
 
 from conftest import DOMAIN, FakeProjector
 from homeassistant.components.media_player import MediaPlayerEntityFeature
@@ -7,6 +9,9 @@ from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.xgimi_pjlink.config_flow import async_discover as real_discover
+from custom_components.xgimi_pjlink.pjlink import Discovered
 
 PLAYER = "media_player.xgimi_titan_noir_max"
 PICTURE_MUTE = "switch.xgimi_titan_noir_max_picture_mute"
@@ -257,3 +262,57 @@ async def test_reconfigure_rejects_an_unreachable_address(hass, entry, projector
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {"base": "cannot_connect"}
     assert entry.data["port"] == projector.port
+
+
+# ---- discovery --------------------------------------------------------------------------
+def suggested(result, field):
+    """The value a form pre-fills for a field."""
+    for key in result["data_schema"].schema:
+        if key == field:
+            return (key.description or {}).get("suggested_value")
+    return None
+
+
+async def test_user_form_is_filled_with_a_projector_found_on_the_network(hass, discover):
+    discover.return_value = [Discovered("192.0.2.10", "aa:bb:cc:00:11:22")]
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    assert result["type"] is FlowResultType.FORM
+    assert suggested(result, "host") == "192.0.2.10"
+
+
+async def test_user_form_skips_projectors_that_are_already_set_up(hass, entry, discover):
+    discover.return_value = [Discovered("127.0.0.1", None), Discovered("192.0.2.11", None)]
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    assert suggested(result, "host") == "192.0.2.11"
+
+
+async def test_user_form_is_blank_when_no_projector_answers(hass):
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    assert result["type"] is FlowResultType.FORM
+    assert suggested(result, "host") is None
+
+
+async def test_reconfigure_suggests_the_new_address_of_a_projector_that_answers(
+        hass, entry, discover):
+    discover.return_value = [Discovered("192.0.2.12", None)]
+    result = await entry.start_reconfigure_flow(hass)
+    assert suggested(result, "host") == "192.0.2.12"
+
+
+async def test_reconfigure_keeps_the_current_address_when_nothing_new_answers(
+        hass, entry, discover, projector):
+    discover.return_value = [Discovered("127.0.0.1", None)]
+    result = await entry.start_reconfigure_flow(hass)
+    assert suggested(result, "host") == "127.0.0.1"
+    assert suggested(result, "port") == projector.port
+
+
+async def test_the_search_goes_to_the_broadcast_addresses_home_assistant_knows(hass):
+    flow = "custom_components.xgimi_pjlink.config_flow"
+    with (
+        patch(f"{flow}.network.async_get_ipv4_broadcast_addresses",
+              AsyncMock(return_value={IPv4Address("192.0.2.255")})),
+        patch(f"{flow}.search", AsyncMock(return_value=[])) as search,
+    ):
+        assert await real_discover(hass) == []
+    search.assert_awaited_once_with(["192.0.2.255"])

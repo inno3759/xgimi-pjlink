@@ -1,12 +1,17 @@
-"""Config flow for XGIMI PJLink: only host and port are needed."""
+"""Config flow for XGIMI PJLink: only host and port are needed.
+
+The form is filled in with a projector that answers a PJLink search on the local network,
+when there is one.
+"""
 from __future__ import annotations
 
 from typing import Any
 
 import voluptuous as vol
+from homeassistant.components import network
 from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlow
 from homeassistant.const import CONF_HOST, CONF_PORT
-from homeassistant.core import callback
+from homeassistant.core import HomeAssistant, callback
 
 from .const import (
     CONF_OFF_SCAN_INTERVAL,
@@ -16,7 +21,7 @@ from .const import (
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
 )
-from .pjlink import DEFAULT_PORT, PJLinkClient, PJLinkError
+from .pjlink import DEFAULT_PORT, Discovered, PJLinkClient, PJLinkError, search
 
 USER_SCHEMA = vol.Schema({
     vol.Required(CONF_HOST): str,
@@ -24,8 +29,22 @@ USER_SCHEMA = vol.Schema({
 })
 
 
+async def async_discover(hass: HomeAssistant) -> list[Discovered]:
+    """Projectors that answer a PJLink search on the networks Home Assistant is on."""
+    broadcast = await network.async_get_ipv4_broadcast_addresses(hass)
+    return await search([str(address) for address in broadcast])
+
+
 class XgimiPJLinkConfigFlow(ConfigFlow, domain=DOMAIN):
     VERSION = 1
+
+    async def _found(self) -> dict[str, Any] | None:
+        """Address of a projector on the network that is not set up yet."""
+        configured = {entry.data[CONF_HOST] for entry in self._async_current_entries()}
+        for projector in await async_discover(self.hass):
+            if projector.host not in configured:
+                return {CONF_HOST: projector.host, CONF_PORT: DEFAULT_PORT}
+        return None
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         errors: dict[str, str] = {}
@@ -38,6 +57,8 @@ class XgimiPJLinkConfigFlow(ConfigFlow, domain=DOMAIN):
                 await self.async_set_unique_id(f"{user_input[CONF_HOST]}:{user_input[CONF_PORT]}")
                 self._abort_if_unique_id_configured()
                 return self.async_create_entry(title=DEFAULT_NAME, data=user_input)
+        if user_input is None:
+            user_input = await self._found()
         return self.async_show_form(
             step_id="user",
             data_schema=self.add_suggested_values_to_schema(USER_SCHEMA, user_input),
@@ -57,10 +78,12 @@ class XgimiPJLinkConfigFlow(ConfigFlow, domain=DOMAIN):
                 errors["base"] = "cannot_connect"
             else:
                 return self.async_update_reload_and_abort(entry, data_updates=user_input)
+        if user_input is None:
+            # after an address change the projector answers the search from its new one
+            user_input = await self._found() or dict(entry.data)
         return self.async_show_form(
             step_id="reconfigure",
-            data_schema=self.add_suggested_values_to_schema(
-                USER_SCHEMA, user_input or entry.data),
+            data_schema=self.add_suggested_values_to_schema(USER_SCHEMA, user_input),
             errors=errors,
         )
 

@@ -33,7 +33,7 @@ Tested on a **Titan Noir Max, firmware v1.3.38 (beta)** on 2026-12-03, PJLink en
 | Light-source hours | ❌ the projector always reports 0 |
 | Error status | ❌ not usable: it reports a temperature warning all the time |
 | Push updates | ❌ the projector sends no status notifications, so the integration polls |
-| Network discovery (UDP search) | not tested; the test network routes between subnets, where it can't work |
+| Network discovery (UDP search) | ✅ the projector answers a search from its own subnet. The integration uses it to fill in the IP. |
 
 If your model or firmware behaves differently, please open an issue.
 
@@ -51,7 +51,7 @@ On older versions, use HACS the same way, or copy `custom_components/xgimi_pjlin
 
 1. On the projector, turn on PJLink: **Settings → beta features**.
 2. Give the projector a fixed IP in your router.
-3. In Home Assistant, go to **Settings → Devices & services → Add integration → XGIMI PJLink**, then enter the projector's IP. The port is 4352.
+3. In Home Assistant, go to **Settings → Devices & services → Add integration → XGIMI PJLink**, then enter the projector's IP. The port is 4352. If Home Assistant finds the projector on your network, the IP is already filled in.
 
 That's all. You get one device with:
 
@@ -60,11 +60,13 @@ That's all. You get one device with:
 - an **Input resolution** diagnostic sensor;
 - device information: model, serial number and firmware version.
 
-If the projector's IP changes, use **Reconfigure** on the integration entry. A diagnostics file can be downloaded from the device page. The interface is available in English and Brazilian Portuguese.
+If the projector's IP changes, use **Reconfigure** on the integration entry; the new address is filled in when the projector is found. A diagnostics file can be downloaded from the device page. The interface is available in English and Brazilian Portuguese.
 
 **Options** (optional): polling interval while on (default 10 s) and while off (default 30 s). While the projector is off, only the power state is checked. A longer off interval means fewer queries, but if you turn the projector on with the remote, Home Assistant takes longer to notice.
 
 **Source shown in Home Assistant.** The projector does not report the selected input; it reports the first HDMI input that has a signal. So the integration shows the source you last selected through Home Assistant, until the projector is turned off. Before you select anything it shows what the projector reports, which is right when only one input has a source. If you switch inputs with the remote, the source shown can be wrong.
+
+**Finding the projector.** The search only works when Home Assistant is on the same subnet as the projector, has UDP port 4352 free, and is not behind Docker's bridge network (Home Assistant OS and host networking are fine). The projector sends its answer to port 4352, not back to the port the search came from. When the search finds nothing, type the IP.
 
 **Don't point TCP port monitors at port 4352.** The projector serves one PJLink client at a time, and a connection that sends nothing blocks PJLink for everyone else.
 
@@ -119,6 +121,7 @@ The specs are the JBMIA PJLink Specifications, v1.04 (Class 1) and v2.10 (Class 
 | 16 | `AVMT ?` reads `11` by itself for a few seconds, for example after power-on or an input switch | §4.6 | The picture-mute state flickers |
 | 17 | `ERST ?` always reports a temperature warning (`001000`); `LAMP ?` always reports 0 hours | §4.7, §4.8 | Not usable as sensors |
 | 18 | An undocumented `LKUP` query over TCP answers `%2ERST=<MAC>` | §3.3.2 | Wrong command in the reply; not part of the TCP protocol |
+| 19 | The UDP search port answers any datagram, not only `%2SRCH`, and at once instead of after a random delay of up to 10 s | §3.2 | Harmless for one projector |
 
 Items 1–8 were reported to XGIMI through the beta feedback form. When a firmware update fixes them, the core integration should work on its own.
 

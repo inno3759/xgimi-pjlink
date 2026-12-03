@@ -1,5 +1,6 @@
 import importlib.util
 import pathlib
+import socket
 import sys
 import unittest
 
@@ -143,6 +144,50 @@ class InputTrackerTests(unittest.TestCase):
         t.selected("32")
         t.reset()
         self.assertEqual(t.resolve("31"), "31")
+
+
+def free_udp_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+class SearchTests(unittest.IsolatedAsyncioTestCase):
+    """UDP search. A projector answers to the PJLink port on the sender's IP, so the client
+    listens on a fixed port (4352 in real use; two free ports here)."""
+
+    async def asyncSetUp(self):
+        self.fp = FakeProjector()
+        self.listen = free_udp_port()
+        self.port = await self.fp.start_search(reply_port=self.listen)
+
+    async def asyncTearDown(self):
+        await self.fp.stop()
+
+    async def search(self, addresses, port=None):
+        return await pjlink.search(addresses, wait=0.3, port=port or self.port,
+                                   listen_port=self.listen)
+
+    async def test_finds_a_projector_with_its_mac(self):
+        found = await self.search(["127.0.0.1"])
+        self.assertEqual(found, [pjlink.Discovered("127.0.0.1", "aa:bb:cc:00:11:22")])
+        self.assertEqual(self.fp.searches, [b"%2SRCH\r"])
+
+    async def test_a_projector_reached_twice_is_listed_once(self):
+        found = await self.search(["127.0.0.1", "127.0.0.1"])
+        self.assertEqual(len(found), 1)
+
+    async def test_nobody_answers(self):
+        self.assertEqual(await self.search(["127.0.0.1"], port=free_udp_port()), [])
+
+    async def test_datagrams_that_are_not_a_search_reply_are_ignored(self):
+        """A broadcast also comes back to the sender itself."""
+        self.assertEqual(await self.search(["127.0.0.1"], port=self.listen), [])
+
+    async def test_a_busy_listening_port_gives_no_results_instead_of_an_error(self):
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as busy:
+            busy.bind(("0.0.0.0", self.listen))
+            self.assertEqual(await self.search(["127.0.0.1"]), [])
 
 
 if __name__ == "__main__":

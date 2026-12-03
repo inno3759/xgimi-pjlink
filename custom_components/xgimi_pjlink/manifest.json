@@ -1,8 +1,13 @@
 {
   "domain": "xgimi_pjlink",
   "name": "XGIMI PJLink",
-  "codeowners": ["@inno3759"],
+  "codeowners": [
+    "@inno3759"
+  ],
   "config_flow": true,
+  "dependencies": [
+    "network"
+  ],
   "documentation": "https://github.com/inno3759/xgimi-pjlink",
   "integration_type": "device",
   "iot_class": "local_polling",
