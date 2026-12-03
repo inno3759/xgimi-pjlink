@@ -24,16 +24,14 @@ class PJLinkEntity(CoordinatorEntity[PJLinkCoordinator]):
         if key:
             self._attr_translation_key = key
         info = coordinator.info
-        device = DeviceInfo(identifiers={(DOMAIN, base)}, name=entry.title,
-                            manufacturer=info.manufacturer or "XGIMI")
         # only what is known: the projector answers these while it is on
-        if info.model:
-            device["model"] = info.model
-        if info.serial:
-            device["serial_number"] = info.serial
-        if info.sw_version:
-            device["sw_version"] = info.sw_version
-        self._attr_device_info = device
+        details = {"model": info.model, "serial_number": info.serial,
+                   "sw_version": info.sw_version}
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, base)}, name=entry.title,
+            manufacturer=info.manufacturer or "XGIMI",
+            **{field: value for field, value in details.items() if value},
+        )
 
     async def _send(self, action: Awaitable[None]) -> None:
         """Run a command; a projector error becomes a Home Assistant error."""
