@@ -1,0 +1,54 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Projetor XGIMI (PJLink)",
+        "description": "Antes, ative o PJLink no projetor (Configurações > recursos beta).",
+        "data": {
+          "host": "Endereço IP do projetor",
+          "port": "Porta PJLink"
+        }
+      },
+      "reconfigure": {
+        "title": "Alterar o endereço do projetor",
+        "description": "Use quando o projetor receber um novo endereço IP.",
+        "data": {
+          "host": "Endereço IP do projetor",
+          "port": "Porta PJLink"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Não foi possível conectar ao projetor. Confira o IP e se o PJLink está ativado."
+    },
+    "abort": {
+      "already_configured": "Este projetor já está configurado.",
+      "reconfigure_successful": "O endereço do projetor foi atualizado."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "data": {
+          "scan_interval": "Intervalo de consulta com o projetor ligado (segundos)",
+          "off_scan_interval": "Intervalo de consulta com o projetor desligado (segundos)"
+        },
+        "data_description": {
+          "off_scan_interval": "Com que frequência verificar se o projetor foi ligado (por exemplo, pelo controle remoto). Valores maiores geram menos consultas, mas a atualização demora mais."
+        }
+      }
+    }
+  },
+  "entity": {
+    "switch": {
+      "picture_mute": {
+        "name": "Ocultar imagem"
+      }
+    },
+    "sensor": {
+      "input_resolution": {
+        "name": "Resolução de entrada"
+      }
+    }
+  }
+}

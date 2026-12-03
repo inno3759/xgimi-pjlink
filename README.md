@@ -13,28 +13,37 @@ This repository works around that in two ways:
 
 ## What works
 
-Tested on a **Titan Noir Max, firmware v1.3.38 (beta)**, PJLink enabled, no password.
+Tested on a **Titan Noir Max, firmware v1.3.38 (beta)** on 2026-12-03, PJLink enabled, no password. Every ✅, ⚠️ and ❌ below was checked on the projector.
 
 | Function | Status |
 |---|---|
-| Power state (on/off) | ✅ verified |
-| Stays reachable in standby | ✅ verified (answered status polls for more than 24 h while off) |
-| Power off | ✅ verified |
-| Power on from standby (`POWR 1`) | ⚠️ not verified yet |
-| Current input | ✅ reads `HDMI 1` while on |
-| Input switching (HDMI 1–3) | ⚠️ not verified yet |
-| Mute (AVMT) | ⚠️ reading works; setting not verified |
-| Name / manufacturer / info | ✅ while on; most queries answer ERR3 in standby, which is allowed by the spec |
+| Power state (on/off) | ✅ |
+| Power off | ✅ reads "off" about 5.5 s after the command |
+| Power on from standby | ✅ reads "on" about 8 s after the command |
+| Reachable in standby | ✅ answered status polls for more than 24 h while off. In standby only the power state is answered; everything else returns ERR3. |
+| Input switching (HDMI 1–3) | ✅ works, but only with the Class 2 form of the command (`%2INPT`) |
+| Current input | ⚠️ the projector reports the first HDMI input that has a signal, not the selected one: it kept reporting HDMI1 while it was on HDMI2 with nothing connected there |
+| Input names | ✅ `HDMI1`, `HDMI2`, `HDMI3` |
+| Picture mute (blank the image) | ✅ |
+| Audio mute | ❌ not in the firmware; every audio-mute command is rejected |
+| Volume up / down | ✅ one step per command. The level can't be read. |
+| Input resolution | ✅ for example `3840x2160` |
+| Name, manufacturer, model, serial number, firmware version, MAC address | ✅ while on |
+| Freeze | ❌ not in the firmware |
+| Light-source hours | ❌ the projector always reports 0 |
+| Error status | ❌ not usable: it reports a temperature warning all the time |
+| Push updates | ❌ the projector sends no status notifications, so the integration polls |
+| Network discovery (UDP search) | not tested; the test network routes between subnets, where it can't work |
 
-If you test one of the ⚠️ items, please open an issue with your model and firmware.
+If your model or firmware behaves differently, please open an issue.
 
 ## Option 1: integration (recommended)
 
 ### Install from the Marketplace (Home Assistant 2026.11 and later)
 
 1. **Settings → Marketplace**, open the ⋮ menu, then **Custom repositories**.
-2. Add `https://github.com/inno3759/xgimi-pjlink`, category **Integration**.
-3. Download **XGIMI PJLink** and restart Home Assistant.
+2. Under **Add from a GitHub link**, paste `https://github.com/inno3759/xgimi-pjlink` and pick the type **Integration**. Home Assistant asks you to connect GitHub the first time.
+3. Install **XGIMI PJLink** and restart Home Assistant.
 
 On older versions, use HACS the same way, or copy `custom_components/xgimi_pjlink` into `<config>/custom_components/` and restart.
 
@@ -44,9 +53,25 @@ On older versions, use HACS the same way, or copy `custom_components/xgimi_pjlin
 2. Give the projector a fixed IP in your router.
 3. In Home Assistant, go to **Settings → Devices & services → Add integration → XGIMI PJLink**, then enter the projector's IP. The port is 4352.
 
-That's all. You get a `media_player` with on/off, source and mute.
+That's all. You get one device with:
+
+- a **media player**: on/off, source selection (HDMI 1–3, with the names the projector reports) and volume up/down;
+- a **Picture mute** switch, which blanks the image without muting the sound;
+- an **Input resolution** diagnostic sensor;
+- device information: model, serial number and firmware version.
+
+If the projector's IP changes, use **Reconfigure** on the integration entry. A diagnostics file can be downloaded from the device page. The interface is available in English and Brazilian Portuguese.
 
 **Options** (optional): polling interval while on (default 10 s) and while off (default 30 s). While the projector is off, only the power state is checked. A longer off interval means fewer queries, but if you turn the projector on with the remote, Home Assistant takes longer to notice.
+
+**Source shown in Home Assistant.** The projector does not report the selected input; it reports the first HDMI input that has a signal. So the integration shows the source you last selected through Home Assistant, until the projector is turned off. Before you select anything it shows what the projector reports, which is right when only one input has a source. If you switch inputs with the remote, the source shown can be wrong.
+
+**Don't point TCP port monitors at port 4352.** The projector serves one PJLink client at a time, and a connection that sends nothing blocks PJLink for everyone else.
+
+### Changes since 0.1.0
+
+- **Mute was removed from the media player.** The projector has no audio mute, so the button never worked. Use the **Picture mute** switch to blank the image, or volume down for the sound.
+- **Source names changed** from `HDMI 1` to the names the projector reports, for example `HDMI1`. This is a breaking change: update automations and scripts that select a source by name.
 
 ## Option 2: proxy (Docker)
 
@@ -72,7 +97,7 @@ The proxy logs every exchange. Replies it makes up instead of passing through ar
 
 ## What the firmware gets wrong
 
-The specs are the JBMIA PJLink Specifications, v1.04 (Class 1) and v2.10 (Class 2).
+The specs are the JBMIA PJLink Specifications, v1.04 (Class 1) and v2.10 (Class 2). Section numbers are from v2.10.
 
 | # | Behaviour | Spec | Effect |
 |---|---|---|---|
@@ -80,22 +105,35 @@ The specs are the JBMIA PJLink Specifications, v1.04 (Class 1) and v2.10 (Class 
 | 2 | Closes the TCP connection after every reply | §5.3 | Clients that send several commands per connection hang or fail |
 | 3 | `%1INPT ?` → ERR1, while `%2INPT ?` works | §4.4 | The current input can't be read with a Class 1 query |
 | 4 | `INST ?` and `INF2 ?` are not implemented | §4.9, §4.12 | The input list and model are missing |
-| 5 | `AVMT ?` returns `10`/`20` | §4.6 | Those are not valid Class 1 values |
-| 6 | Some `%2` queries are answered with a `%1` header | §2.2 | Strict clients reject the reply |
+| 5 | `AVMT ?` returns `10` when nothing is muted | §4.6 | Not a valid answer; it should be `30` |
+| 6 | Some `%2` queries are answered with a `%1` header, and Class 2 queries sent with `%1` come back with `%2` | §2.2 | Strict clients reject the reply |
 | 7 | Lower-case commands are rejected | §2.1 | — |
-| 8 | `LAMP` has a trailing space; `NAME` contains a non-breaking space | — | Parsing problems |
+| 8 | `LAMP` has a trailing space; `NAME` contains a non-breaking space | §4.8 | Parsing problems |
+| 9 | `AVMT` accepts only `11`/`10` (picture). `21`/`20` and `31`/`30` answer ERR1 | §4.5 | Mute in standard clients fails; there is no audio mute |
+| 10 | `%1INPT <n>` answers ERR1; only `%2INPT <n>` switches | §4.3 | Class 1 clients can't switch inputs |
+| 11 | `%2INPT ?` answers the first HDMI input that has a signal, not the selected one: it kept answering `31` while the projector was on HDMI2 (no source there) | §4.4 | The source shown can be wrong |
+| 12 | `SVER ?` has a line feed inside the value | §4.16 | Clients that split on line ends cut the version |
+| 13 | `IRES ?` uses an upper-case `X` (`3840X2160`), and answers ERR1 instead of `-` with no signal | §4.18 | Strict parsers reject it |
+| 14 | `INNM ?` answers ERR1, not ERR2, for an input that doesn't exist; `INNM ?34` answers `HDMI4` on a projector with three HDMI inputs | §4.17 | A phantom input can show up |
+| 15 | `RLMP ?` and `RFIL ?` answer ERR1 instead of an empty value | §4.21, §4.22 | — |
+| 16 | `AVMT ?` reads `11` by itself for a few seconds, for example after power-on or an input switch | §4.6 | The picture-mute state flickers |
+| 17 | `ERST ?` always reports a temperature warning (`001000`); `LAMP ?` always reports 0 hours | §4.7, §4.8 | Not usable as sensors |
+| 18 | An undocumented `LKUP` query over TCP answers `%2ERST=<MAC>` | §3.3.2 | Wrong command in the reply; not part of the TCP protocol |
 
-These were reported to XGIMI through the beta feedback form. When a firmware update fixes them, the core integration should work on its own.
+Items 1–8 were reported to XGIMI through the beta feedback form. When a firmware update fixes them, the core integration should work on its own.
 
 ## Development
 
 ```bash
 pip install pypjlink2 ruff
 ruff check .
-python -m unittest discover -s tests -v
+python -m unittest discover -s tests -v      # PJLink client and proxy
+
+pip install pytest-homeassistant-custom-component
+pytest                                       # the integration inside Home Assistant
 ```
 
-`tests/fake_projector.py` emulates the firmware quirks, so you can test without a projector.
+`tests/fake_projector.py` emulates the firmware, quirks included, so you can test without a projector.
 
 ## License
 

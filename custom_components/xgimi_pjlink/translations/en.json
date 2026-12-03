@@ -8,13 +8,22 @@
           "host": "Projector IP address",
           "port": "PJLink port"
         }
+      },
+      "reconfigure": {
+        "title": "Change the projector address",
+        "description": "Use this when the projector got a new IP address.",
+        "data": {
+          "host": "Projector IP address",
+          "port": "PJLink port"
+        }
       }
     },
     "error": {
       "cannot_connect": "Could not reach the projector. Check the IP and that PJLink is turned on."
     },
     "abort": {
-      "already_configured": "This projector is already configured."
+      "already_configured": "This projector is already configured.",
+      "reconfigure_successful": "The projector address was updated."
     }
   },
   "options": {
@@ -27,6 +36,18 @@
         "data_description": {
           "off_scan_interval": "How often to check whether the projector was turned on (e.g. with the remote). Higher values mean fewer queries but a slower update."
         }
+      }
+    }
+  },
+  "entity": {
+    "switch": {
+      "picture_mute": {
+        "name": "Picture mute"
+      }
+    },
+    "sensor": {
+      "input_resolution": {
+        "name": "Input resolution"
       }
     }
   }

@@ -3,10 +3,15 @@
 Works with spec-compliant projectors and with the XGIMI beta PJLink firmware, which:
   * closes the TCP connection after every reply  -> one connection per command
   * truncates the command in error replies       -> "%1INS=ERR1" is accepted
-  * rejects "%1INPT ?" but accepts "%2INPT ?"     -> automatic class-2 fallback
+  * rejects "%1INPT ..." but accepts "%2INPT ..." -> automatic class-2 fallback
   * does not implement INST / INF2               -> caller falls back to configured inputs
-  * answers AVMT with class-2 values (10/20)     -> parsed by the last digit only
-  * pads LAMP with a trailing space, NAME with U+00A0 -> normalised
+  * only has picture mute (AVMT 11/10), no audio mute; reads "10" for "nothing muted"
+  * answers "%2INPT=%2INPT=ERR3" when no input has a signal -> unwrapped to ERR3
+  * answers "%2INPT ?" with the first input that has a signal, not the selected one
+                                                 -> InputTracker
+  * pads LAMP with a trailing space, NAME with U+00A0, SVER with a line feed -> normalised
+  * writes the resolution as "3840X2160"         -> lower-cased
+  * has a hidden "LKUP" query that returns the MAC address
 """
 from __future__ import annotations
 
@@ -23,6 +28,8 @@ ERRORS = {
     "ERR4": "projector/display failure",
 }
 _REPLY = re.compile(r"^%([12])([A-Za-z0-9]{3,4})=(.*)$", re.S)
+_RESOLUTION = re.compile(r"\d+x\d+")
+_MAC = re.compile(r"[0-9a-f]{2}(:[0-9a-f]{2}){5}")
 
 POWER_OFF, POWER_ON, POWER_COOLING, POWER_WARMING = "0", "1", "2", "3"
 INPUT_TYPES = {"1": "RGB", "2": "Video", "3": "HDMI", "4": "Storage", "5": "Network",
@@ -51,9 +58,9 @@ class PJLinkCommandError(PJLinkError):
 
 
 def input_name(code: str) -> str:
-    """'31' -> 'HDMI 1'."""
+    """'31' -> 'HDMI1', the way the projector itself names its inputs."""
     if len(code) == 2 and code[0] in INPUT_TYPES:
-        return f"{INPUT_TYPES[code[0]]} {code[1]}"
+        return f"{INPUT_TYPES[code[0]]}{code[1]}"
     return code
 
 
@@ -106,6 +113,8 @@ class PJLinkClient:
         if not match:
             raise PJLinkError(f"{body}: unparseable reply {raw!r}")
         value = match.group(3)
+        while inner := _REPLY.match(value):      # "%2INPT=%2INPT=ERR3": header repeated
+            value = inner.group(3)
         if value.upper() in ERRORS:
             raise PJLinkCommandError(body, value.upper())
         return value
@@ -132,9 +141,10 @@ class PJLinkClient:
     async def get_inputs(self) -> list[str]:
         return (await self.command("INST")).split()
 
-    async def get_mute(self) -> bool:
-        """True if video or audio is muted (AVMT x1)."""
-        return (await self.command("AVMT")).strip().endswith("1")
+    async def get_mute(self) -> tuple[bool, bool]:
+        """(picture muted, audio muted). XGIMI answers 10/11: picture only."""
+        value = (await self.command("AVMT")).strip()
+        return value in ("11", "31"), value in ("21", "31")
 
     async def get_name(self) -> str:
         return _clean(await self.command("NAME"))
@@ -161,12 +171,67 @@ class PJLinkClient:
     async def get_software_version(self) -> str:
         return _clean(await self.command("SVER", cls="2"))
 
+    async def get_input_name(self, code: str) -> str | None:
+        """Name the projector gives an input (Class 2 INNM), or None."""
+        try:
+            return _clean(await self.command("INNM", f"?{code}", cls="2")) or None
+        except PJLinkCommandError:
+            return None
+
+    async def get_resolution(self) -> str | None:
+        """Input signal as '3840x2160', or None without a signal."""
+        try:
+            value = (await self.command("IRES", cls="2")).strip().lower()
+        except PJLinkCommandError:
+            return None
+        return value if _RESOLUTION.fullmatch(value) else None
+
+    async def get_mac(self) -> str | None:
+        """MAC address from the firmware's hidden LKUP query, or None."""
+        try:
+            value = (await self.command("LKUP", cls="2")).strip().lower()
+        except PJLinkCommandError:
+            return None
+        return value if _MAC.fullmatch(value) else None
+
     # ---- actions -------------------------------------------------------
     async def set_power(self, on: bool) -> None:
         await self.command("POWR", "1" if on else "0")
 
     async def set_input(self, code: str) -> None:
-        await self.command("INPT", code, cls=self.inpt_class)
+        try:
+            await self.command("INPT", code, cls=self.inpt_class)
+            return
+        except PJLinkCommandError as err:
+            if err.code != "ERR1" or self.inpt_class == "2":
+                raise
+        await self.command("INPT", code, cls="2")
+        self.inpt_class = "2"
 
-    async def set_mute(self, mute: bool) -> None:
-        await self.command("AVMT", "31" if mute else "30")
+    async def set_picture_mute(self, mute: bool) -> None:
+        await self.command("AVMT", "11" if mute else "10")
+
+    async def volume_step(self, up: bool) -> None:
+        """One step up or down (Class 2 SVOL). PJLink has no way to read the level."""
+        await self.command("SVOL", "1" if up else "0", cls="2")
+
+
+class InputTracker:
+    """Which input to show.
+
+    The XGIMI firmware answers "%2INPT ?" with the first HDMI input that has a signal, not
+    with the selected one. So an input selected through this client is what counts, until
+    the projector goes off. Before any selection the projector's answer is the best guess.
+    """
+
+    def __init__(self) -> None:
+        self._selected: str | None = None
+
+    def selected(self, code: str) -> None:
+        self._selected = code
+
+    def reset(self) -> None:
+        self._selected = None
+
+    def resolve(self, reported: str | None) -> str | None:
+        return self._selected or reported

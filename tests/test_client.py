@@ -27,7 +27,7 @@ class ClientTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.c.get_power(), "1")
         self.assertEqual(await self.c.get_name(), "My TITAN Noir Max")
         self.assertEqual(await self.c.get_lamps(), [(0, True), (0, False), (0, False)])
-        self.assertFalse(await self.c.get_mute())
+        self.assertEqual(await self.c.get_software_version(), "6.15.204.03_766 (SH0063V1.3.38)")
 
     async def test_inpt_falls_back_to_class2(self):
         self.assertEqual(await self.c.get_input(), "31")
@@ -47,20 +47,102 @@ class ClientTests(unittest.IsolatedAsyncioTestCase):
             await self.c.get_input()
         self.assertEqual(cm.exception.code, "ERR3")
 
-    async def test_actions(self):
-        await self.c.set_mute(True)
-        self.assertTrue(await self.c.get_mute())
+    async def test_power_off_and_on(self):
         await self.c.set_power(False)
         self.assertEqual(await self.c.get_power(), "0")
         await self.c.set_power(True)
-        await self.c.set_input("32")
-        self.assertEqual(self.fp.input, "32")
+        self.assertEqual(await self.c.get_power(), "1")
 
     async def test_unreachable(self):
         await self.fp.stop()
         c = pjlink.PJLinkClient("127.0.0.1", 1, timeout=0.5)
         with self.assertRaises(pjlink.PJLinkUnreachable):
             await c.get_power()
+
+    # ---- mute: the firmware only has picture mute (AVMT 11/10) -------------------------
+    async def test_mute_state_is_picture_and_audio(self):
+        self.assertEqual(await self.c.get_mute(), (False, False))
+        self.fp.picture_muted = True
+        self.assertEqual(await self.c.get_mute(), (True, False))
+
+    async def test_set_picture_mute(self):
+        await self.c.set_picture_mute(True)
+        self.assertTrue(self.fp.picture_muted)
+        self.assertEqual(self.fp.log[-1], "%1AVMT 11")
+        await self.c.set_picture_mute(False)
+        self.assertFalse(self.fp.picture_muted)
+
+    # ---- volume: SVOL steps, Class 2 ----------------------------------------------------
+    async def test_volume_steps(self):
+        await self.c.volume_step(up=True)
+        self.assertEqual(self.fp.volume, 11)
+        await self.c.volume_step(up=False)
+        await self.c.volume_step(up=False)
+        self.assertEqual(self.fp.volume, 9)
+
+    # ---- inputs -------------------------------------------------------------------------
+    async def test_set_input_without_a_prior_query(self):
+        """The firmware rejects '%1INPT 32'; the client must retry with '%2'."""
+        await self.c.set_input("32")
+        self.assertEqual(self.fp.input, "32")
+        self.assertEqual(self.c.inpt_class, "2")
+
+    async def test_set_input_rejected_by_projector(self):
+        with self.assertRaises(pjlink.PJLinkCommandError):
+            await self.c.set_input("34")
+        self.assertEqual(self.fp.input, "31")
+
+    async def test_no_signal_reply_is_an_error_not_an_input(self):
+        """'%2INPT=%2INPT=ERR3' (no input has a signal) must not come back as an input."""
+        self.fp.connected = set()
+        with self.assertRaises(pjlink.PJLinkCommandError) as cm:
+            await self.c.get_input()
+        self.assertEqual(cm.exception.code, "ERR3")
+
+    async def test_input_names(self):
+        self.assertEqual(await self.c.get_input_name("32"), "HDMI2")
+        self.assertIsNone(await self.c.get_input_name("61"))
+
+    # ---- extra information --------------------------------------------------------------
+    async def test_resolution(self):
+        self.assertEqual(await self.c.get_resolution(), "3840x2160")
+        self.fp.connected = set()
+        self.assertIsNone(await self.c.get_resolution())
+
+    async def test_mac_address(self):
+        self.assertEqual(await self.c.get_mac(), "aa:bb:cc:00:11:22")
+        self.fp.power = "0"
+        self.assertIsNone(await self.c.get_mac())
+
+
+class InputTrackerTests(unittest.TestCase):
+    """'%2INPT ?' names the first input with a signal, not the selected one. So an input
+    selected through this client is what counts, until the projector goes off."""
+
+    def test_follows_the_projector_while_nothing_was_selected(self):
+        t = pjlink.InputTracker()
+        self.assertEqual(t.resolve("31"), "31")
+        self.assertIsNone(t.resolve(None))
+
+    def test_the_selected_input_wins_over_the_projectors_answer(self):
+        t = pjlink.InputTracker()
+        t.selected("32")
+        self.assertEqual(t.resolve("31"), "32")
+
+    def test_the_selected_input_stays_when_the_projectors_answer_changes(self):
+        """The answer changes when sources wake up or sleep, not when the input changes."""
+        t = pjlink.InputTracker()
+        t.resolve("31")
+        t.selected("32")
+        self.assertEqual(t.resolve("33"), "32")
+        self.assertEqual(t.resolve(None), "32")
+        self.assertEqual(t.resolve("31"), "32")
+
+    def test_reset_forgets_the_selection(self):
+        t = pjlink.InputTracker()
+        t.selected("32")
+        t.reset()
+        self.assertEqual(t.resolve("31"), "31")
 
 
 if __name__ == "__main__":

@@ -8,7 +8,7 @@ from homeassistant.core import HomeAssistant
 from .coordinator import PJLinkCoordinator
 from .pjlink import PJLinkClient
 
-PLATFORMS = [Platform.MEDIA_PLAYER]
+PLATFORMS = [Platform.MEDIA_PLAYER, Platform.SENSOR, Platform.SWITCH]
 
 type PJLinkConfigEntry = ConfigEntry[PJLinkCoordinator]
 

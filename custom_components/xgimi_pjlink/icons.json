@@ -1,0 +1,14 @@
+{
+  "entity": {
+    "switch": {
+      "picture_mute": {
+        "default": "mdi:image-off-outline"
+      }
+    },
+    "sensor": {
+      "input_resolution": {
+        "default": "mdi:monitor-screenshot"
+      }
+    }
+  }
+}

@@ -4,17 +4,26 @@ PJLink class-1 translation proxy for XGIMI projectors with the beta PJLink firmw
 (tested on a Titan Noir Max, firmware v1.3.38).
 
 Presents a spec-compliant PJLink class 1 server to clients such as Home Assistant's
-`pjlink` integration (pypjlink2), and talks to the projector the way the probe
-showed works. Stdlib only.
+`pjlink` integration (pypjlink2), and talks to the projector the way the probes
+and a read of its PJLink server showed works. Stdlib only.
 
 Projector quirks it handles:
   * one command per TCP connection: the projector closes after each reply
     -> a fresh upstream connection per command, serialized by one lock
   * error replies echo a 3-char body ("%1INS=ERR1"), which crashes pypjlink
     -> replies are rebuilt as "%1<BODY>=<param>" from the REQUEST body
-  * "%1INPT ?" -> ERR1, but "%2INPT ?" -> "%2INPT=31"   -> upstream uses %2 for INPT ?
+  * INPT (query and set) is rejected with "%1" and works with "%2"
+    -> upstream always uses %2 for INPT; an input it rejects is answered ERR2
+  * with no signal on any input "%2INPT ?" answers "%2INPT=%2INPT=ERR3"  -> ERR3
+  * "%2INPT ?" answers the first input that has a signal, not the selected one
+    -> the input set through the proxy is reported until the power goes off
+  * AVMT is picture mute only: "10" (off) / "11" (on); 20/21/30/31 are rejected
+    -> query: "10" is answered "30", "11" stays "11"
+    -> set: 11/10 pass through, 30 is sent as 10, 20 is answered OK (audio is never
+       muted), 21 and 31 are answered ERR2 (there is no audio mute)
+  * "POWR ?" answers ERR1 while the projector is going to sleep  -> ERR3
+  * "POWR 0" answers ERR3 in standby                            -> OK (already off)
   * INST not implemented (%1 and %2)                     -> synthesized
-  * AVMT returns class-2 values "10"/"20"                -> mapped to class-1 "30"
   * LAMP has a trailing space ("0 1 0 0 0 0 ")           -> trimmed
   * NAME contains U+00A0                                 -> replaced by a space
   * INF2 -> ERR1                                         -> synthesized
@@ -60,6 +69,9 @@ ERRS = ("ERR1", "ERR2", "ERR3", "ERR4")
 CLASS1 = {"POWR", "INPT", "AVMT", "ERST", "LAMP", "INST", "NAME", "INF1", "INF2", "INFO", "CLSS"}
 seen_inputs = {"31", "32", "33"}  # HDMI 1-3
 last_known = {}  # static info served while the projector is unreachable
+# The projector's "INPT ?" names the first input with a signal, not the selected one.
+# Remember the input set through the proxy; it is reported until the power goes off.
+assumed = {"input": None}
 
 
 class Unreachable(Exception):
@@ -105,16 +117,17 @@ class Upstream:
         if is_get and body in self.cache and self.cache[body][0] > now:
             log.debug("CACHE %s=%s", body, self.cache[body][1])
             return self.cache[body][1]
-        # INPT ? only works with the class-2 prefix on this firmware
-        prefix = "%2" if (body == "INPT" and is_get) else "%1"
+        # INPT (query and set) only works with the class-2 prefix on this firmware
+        prefix = "%2" if body == "INPT" else "%1"
         line = f"{prefix}{body} {param}\r".encode()
         async with self.lock:
             resp = await self._exchange(line)
-        m = re.match(rb"^%[12]([A-Za-z0-9]{3,4})=(.*)\r$", resp, re.S)
+        # the header can be doubled: "%2INPT=%2INPT=ERR3\r\r" on the home screen
+        m = re.match(rb"^(?:%[12][A-Za-z0-9]{3,4}=)+([^\r]*)\r", resp)
         if not m:
             log.warning("UP   unparseable reply %r -> ERR4", resp)
             return "ERR4"
-        val = m.group(2).decode("utf-8", "replace")
+        val = m.group(1).decode("utf-8", "replace")
         if is_get and val not in ERRS:
             ttl = OFF_CACHE if (body == "POWR" and val == "0") else CACHE_TTL
             if ttl > 0:
@@ -129,7 +142,12 @@ up = Upstream()
 
 def normalize(body: str, param: str, val: str) -> str:
     """Rewrite projector values into class-1 spec form."""
-    if val in ERRS:
+    if body == "POWR" and val == "ERR1":
+        # answered while the projector is going to sleep; ERR1 is not a valid POWR reply
+        return "ERR3"
+    if body == "INPT" and param != "?" and val == "ERR1":
+        return "ERR2"   # the projector rejected the input: out of parameter
+    if val in ERRS and not (body == "INPT" and param == "?"):
         return val
     if body == "AVMT" and param == "?":
         # class-2 "x0" (mute off) values are not valid in class 1
@@ -139,10 +157,25 @@ def normalize(body: str, param: str, val: str) -> str:
     if body == "NAME":
         return " ".join(val.replace(" ", " ").split())
     if body == "INPT" and param == "?":
+        val = current_input(val)
         if re.fullmatch(r"[1-5][1-9]", val):
             seen_inputs.add(val)
         return val
     return val
+
+
+def current_input(answer: str) -> str:
+    """The input to report for the projector's INPT ? answer.
+
+    The projector answers the first input that has a signal, not the selected one, so an
+    input set through the proxy is what counts until the power goes off.
+    """
+    if assumed["input"] is None:
+        return answer
+    if answer != assumed["input"]:
+        log.info("SYNTH INPT=%s (set through the proxy; projector says %s)",
+                 assumed["input"], answer)
+    return assumed["input"]
 
 
 async def handle_command(body: str, param: str) -> str:
@@ -167,23 +200,42 @@ async def handle_command(body: str, param: str) -> str:
         val = " ".join(sorted(seen_inputs))
         log.info("SYNTH INST=%s", val)
         return val
+    up_param = param
+    if body == "AVMT" and param != "?":
+        # the projector only has picture mute (11/10); there is no audio mute
+        if param == "20":
+            log.info("SYNTH AVMT 20 -> OK (audio is never muted)")
+            return "OK"
+        if param not in ("10", "11", "30"):
+            log.info("SYNTH AVMT %s -> ERR2 (no audio mute)", param)
+            return "ERR2"
+        up_param = "10" if param == "30" else param
     # --- upstream ---
     try:
-        val = await up.query(body, param)
+        val = await up.query(body, up_param)
     except Unreachable as e:
         log.warning("UP   unreachable (%s)", e)
         if body == "POWR" and param == "?":
             log.info("SYNTH POWR=0 (unreachable)")
+            assumed["input"] = None
             return "0"
         if body == "POWR" and param == "0":
             # unreachable == standby / Wi-Fi down: already off, so don't make HA raise
             log.info("SYNTH POWR 0 -> OK (unreachable, treated as already off)")
+            assumed["input"] = None
             return "OK"
         if param == "?" and body in last_known:
             log.info("SYNTH %s=%s (last known, unreachable)", body, last_known[body])
             return last_known[body]
         return "ERR3"
     out = normalize(body, param, val)
+    if body == "POWR" and param == "0" and out == "ERR3":
+        log.info("SYNTH POWR 0 -> OK (projector answered ERR3: already in standby)")
+        out = "OK"
+    if body == "INPT" and param != "?" and out == "OK":
+        assumed["input"] = param
+    if body == "POWR" and (param, out) in (("?", "0"), ("0", "OK")):
+        assumed["input"] = None   # off: the input set earlier no longer says anything
     if param == "?" and body in ("NAME", "INF1", "INFO") and out not in ERRS:
         last_known[body] = out
     return out

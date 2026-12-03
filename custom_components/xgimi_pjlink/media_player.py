@@ -9,14 +9,11 @@ from homeassistant.components.media_player import (
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
-from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from . import PJLinkConfigEntry
-from .const import DOMAIN
 from .coordinator import PJLinkCoordinator
-from .pjlink import PJLinkError, input_name
+from .entity import PJLinkEntity
 
 
 async def async_setup_entry(
@@ -25,27 +22,23 @@ async def async_setup_entry(
     async_add_entities([PJLinkProjector(entry.runtime_data, entry)])
 
 
-class PJLinkProjector(CoordinatorEntity[PJLinkCoordinator], MediaPlayerEntity):
-    _attr_has_entity_name = True
+class PJLinkProjector(PJLinkEntity, MediaPlayerEntity):
     _attr_name = None
+    # No mute: the firmware has no audio mute. Picture mute is a separate switch.
     _attr_supported_features = (
         MediaPlayerEntityFeature.TURN_ON
         | MediaPlayerEntityFeature.TURN_OFF
         | MediaPlayerEntityFeature.SELECT_SOURCE
-        | MediaPlayerEntityFeature.VOLUME_MUTE
+        | MediaPlayerEntityFeature.VOLUME_STEP
     )
 
     def __init__(self, coordinator: PJLinkCoordinator, entry: PJLinkConfigEntry) -> None:
-        super().__init__(coordinator)
-        self._device_updated = False
-        self._attr_unique_id = entry.unique_id or entry.entry_id
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, self._attr_unique_id)}, name=entry.title,
-            manufacturer="XGIMI",
-        )
+        super().__init__(coordinator, entry)
+        self._device_updated = coordinator.info.fetched
 
     @callback
     def _handle_coordinator_update(self) -> None:
+        """Fill in the device details the first time the projector is seen on."""
         info = self.coordinator.info
         if info.fetched and not self._device_updated:
             dev = self.registry_entry and self.registry_entry.device_id
@@ -63,17 +56,14 @@ class PJLinkProjector(CoordinatorEntity[PJLinkCoordinator], MediaPlayerEntity):
 
     @property
     def source_list(self) -> list[str]:
-        return [input_name(c) for c in self.coordinator.info.inputs]
+        return [self.coordinator.source_name(c) for c in self.coordinator.info.inputs]
 
     @property
     def source(self) -> str | None:
         data = self.coordinator.data
-        return input_name(data.input) if data and data.input and self.coordinator.is_on else None
-
-    @property
-    def is_volume_muted(self) -> bool | None:
-        data = self.coordinator.data
-        return data.muted if data and self.coordinator.is_on else None
+        if not (data and data.input and self.coordinator.is_on):
+            return None
+        return self.coordinator.source_name(data.input)
 
     @property
     def extra_state_attributes(self) -> dict:
@@ -82,25 +72,22 @@ class PJLinkProjector(CoordinatorEntity[PJLinkCoordinator], MediaPlayerEntity):
                 "lamp_hours": data.lamp_hours if data else None,
                 "error_status": data.errors if data else None}
 
-    async def _run(self, coro) -> None:
-        try:
-            await coro
-        except PJLinkError as err:
-            raise HomeAssistantError(f"PJLink: {err}") from err
-        await self.coordinator.async_request_refresh()
-
     async def async_turn_on(self) -> None:
-        await self._run(self.coordinator.client.set_power(True))
+        await self._send(self.coordinator.async_set_power(True))
 
     async def async_turn_off(self) -> None:
-        await self._run(self.coordinator.client.set_power(False))
+        await self._send(self.coordinator.async_set_power(False))
 
-    async def async_mute_volume(self, mute: bool) -> None:
-        await self._run(self.coordinator.client.set_mute(mute))
+    async def async_volume_up(self) -> None:
+        await self._send(self.coordinator.client.volume_step(up=True))
+
+    async def async_volume_down(self) -> None:
+        await self._send(self.coordinator.client.volume_step(up=False))
 
     async def async_select_source(self, source: str) -> None:
         for code in self.coordinator.info.inputs:
-            if input_name(code) == source:
-                await self._run(self.coordinator.client.set_input(code))
+            if self.coordinator.source_name(code) == source:
+                await self._send(self.coordinator.async_select_input(code))
                 return
         raise HomeAssistantError(f"Unknown source {source}")
+
