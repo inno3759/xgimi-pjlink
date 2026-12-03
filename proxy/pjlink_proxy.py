@@ -14,7 +14,9 @@ Projector quirks it handles:
     -> replies are rebuilt as "%1<BODY>=<param>" from the REQUEST body
   * INPT (query and set) is rejected with "%1" and works with "%2"
     -> upstream always uses %2 for INPT; an input it rejects is answered ERR2
-  * with no signal on any input "%2INPT ?" answers "%2INPT=%2INPT=ERR3"  -> ERR3
+  * with no signal on any input "%2INPT ?" answers "%2INPT=%2INPT=ERR3"
+    -> while on: the last input the projector named, else 31 (an error here makes
+       Home Assistant show the projector as off); in standby: ERR3
   * "%2INPT ?" answers the first input that has a signal, not the selected one
     -> the input set through the proxy is reported until the power goes off
   * AVMT is picture mute only: "10" (off) / "11" (on); 20/21/30/31 are rejected
@@ -71,7 +73,7 @@ seen_inputs = {"31", "32", "33"}  # HDMI 1-3
 last_known = {}  # static info served while the projector is unreachable
 # The projector's "INPT ?" names the first input with a signal, not the selected one.
 # Remember the input set through the proxy; it is reported until the power goes off.
-assumed = {"input": None}
+assumed = {"input": None, "named": None}
 
 
 class Unreachable(Exception):
@@ -157,10 +159,10 @@ def normalize(body: str, param: str, val: str) -> str:
     if body == "NAME":
         return " ".join(val.replace(" ", " ").split())
     if body == "INPT" and param == "?":
-        val = current_input(val)
         if re.fullmatch(r"[1-5][1-9]", val):
             seen_inputs.add(val)
-        return val
+            assumed["named"] = val
+        return current_input(val)
     return val
 
 
@@ -176,6 +178,24 @@ def current_input(answer: str) -> str:
         log.info("SYNTH INPT=%s (set through the proxy; projector says %s)",
                  assumed["input"], answer)
     return assumed["input"]
+
+
+async def input_without_signal(error: str) -> str:
+    """What to answer when the projector has no input to name.
+
+    While it is on, the projector answers ERR3 when no input has a signal. A client such as
+    Home Assistant's core integration takes that error for "the projector is off". So an
+    input is answered instead: the last one the projector named, else HDMI 1. In standby
+    the error stays.
+    """
+    try:
+        if await up.query("POWR", "?") != "1":
+            return error
+    except Unreachable:
+        return error
+    val = assumed["named"] or min(seen_inputs)
+    log.info("SYNTH INPT=%s (on, but no input has a signal: projector says %s)", val, error)
+    return val
 
 
 async def handle_command(body: str, param: str) -> str:
@@ -229,6 +249,8 @@ async def handle_command(body: str, param: str) -> str:
             return last_known[body]
         return "ERR3"
     out = normalize(body, param, val)
+    if body == "INPT" and param == "?" and out in ERRS:
+        out = await input_without_signal(out)
     if body == "POWR" and param == "0" and out == "ERR3":
         log.info("SYNTH POWR 0 -> OK (projector answered ERR3: already in standby)")
         out = "OK"

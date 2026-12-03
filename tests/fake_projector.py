@@ -40,7 +40,7 @@ class FakeProjector:
         self.suspending = False              # going to standby: "%1POWR ?" answers ERR1
         self.power_report_lag = 0            # "%1POWR ?" answers the old state this many times
         self._lag: list[str] = []            # after a power command (real: 5-8 s)
-        self.unanswered: set[str] = set()    # commands left without a reply (busy projector)
+        self.unanswered: set[str] = set()    # "INPT" or "%2INPT ?": left without a reply (busy)
         self.volume = 10
         self.mac = "AA:BB:CC:00:11:22"
         self.log: list[str] = []
@@ -53,7 +53,7 @@ class FakeProjector:
         if len(line) < 7:
             return None
         head, body, param = line[:2], line[2:6], line[7:]
-        if body in self.unanswered:
+        if body in self.unanswered or line in self.unanswered:
             return None
         err1 = f"{line[:5]}=ERR1"                     # truncated body, like the firmware
         if body not in CLASS1_REPLY | CLASS2_REPLY:

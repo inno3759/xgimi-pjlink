@@ -134,14 +134,7 @@ class PJLinkCoordinator(DataUpdateCoordinator[ProjectorState]):
 
     async def _poll(self) -> ProjectorState:
         c = self.client
-        try:
-            power = await c.get_power()
-        except PJLinkCommandError as err:
-            # the firmware answers ERR1 for a moment while it goes to standby
-            if self.data is None:
-                raise
-            _LOGGER.debug("no power state (%s); keeping the last one", err)
-            return self.data
+        power = await c.get_power()
         state = ProjectorState(power=power)
         on = power in (POWER_ON, POWER_WARMING)
         self.update_interval = self._interval(power, on)
@@ -160,17 +153,18 @@ class PJLinkCoordinator(DataUpdateCoordinator[ProjectorState]):
             state.input = self.tracker.resolve(reported)
             mute = await self._optional(c.get_mute())
             state.picture_muted = mute[0] if mute else None
-            state.resolution = await c.get_resolution()
             lamps = await self._optional(c.get_lamps())
             if lamps:
                 state.lamp_hours = lamps[0][0]
             state.errors = await self._optional(c.get_errors())
+            state.resolution = await c.get_resolution()
         except PJLinkUnreachable as err:
             # it answered POWR but not the rest: busy with a power or input change
             if self.data is None:
                 raise
             _LOGGER.debug("projector busy (%s); keeping the previous values", err)
-            return replace(self.data, power=power)
+            return replace(self.data, power=power,
+                           input=self.tracker.resolve(self.data.input))
         return state
 
     async def _async_update_data(self) -> ProjectorState:
@@ -178,14 +172,20 @@ class PJLinkCoordinator(DataUpdateCoordinator[ProjectorState]):
             state = await self._poll()
         except PJLinkAuthError as err:
             raise UpdateFailed(f"authentication: {err}") from err
-        except PJLinkUnreachable as err:
-            # one missed poll is normal for this firmware, and so are several in a row
-            # while it wakes up or goes to standby
+        except (PJLinkUnreachable, PJLinkCommandError) as err:
+            # No power state: no answer, or an error answer (the firmware answers ERR1 for
+            # a moment while it goes to standby). One such poll is normal for this
+            # firmware, and so are several in a row while a power command takes effect.
             self._missed_polls += 1
-            if self.data is not None and (
-                    self._missed_polls < 2 or self._power_change_pending()):
-                _LOGGER.debug("no answer (%s); keeping the last state", err)
+            pending = self._power_change_pending()
+            if self.data is not None and (self._missed_polls < 2 or pending):
+                _LOGGER.debug("no power state (%s); keeping the last one", err)
                 return self.data
+            if not pending:
+                self._power_target = None
+                self.update_interval = self.on_interval if self.is_on else self.off_interval
+            if isinstance(err, PJLinkUnreachable):
+                self.tracker.reset()        # it may come back on another input
             raise UpdateFailed(str(err)) from err
         except PJLinkError as err:
             raise UpdateFailed(str(err)) from err

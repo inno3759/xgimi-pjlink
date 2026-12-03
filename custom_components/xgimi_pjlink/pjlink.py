@@ -176,14 +176,14 @@ class PJLinkClient:
         """Name the projector gives an input (Class 2 INNM), or None."""
         try:
             return _clean(await self.command("INNM", f"?{code}", cls="2")) or None
-        except PJLinkCommandError:
+        except PJLinkError:   # an error reply, or no reply at all
             return None
 
     async def get_resolution(self) -> str | None:
         """Input signal as '3840x2160', or None without a signal."""
         try:
             value = (await self.command("IRES", cls="2")).strip().lower()
-        except PJLinkCommandError:
+        except PJLinkError:   # an error reply, or no reply at all
             return None
         return value if _RESOLUTION.fullmatch(value) else None
 
@@ -191,7 +191,7 @@ class PJLinkClient:
         """MAC address from the firmware's hidden LKUP query, or None."""
         try:
             value = (await self.command("LKUP", cls="2")).strip().lower()
-        except PJLinkCommandError:
+        except PJLinkError:   # an error reply, or no reply at all
             return None
         return value if _MAC.fullmatch(value) else None
 

@@ -9,7 +9,13 @@ from typing import Any
 
 import voluptuous as vol
 from homeassistant.components import network
-from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlow
+from homeassistant.config_entries import (
+    ConfigEntry,
+    ConfigEntryState,
+    ConfigFlow,
+    ConfigFlowResult,
+    OptionsFlow,
+)
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import HomeAssistant, callback
 
@@ -49,6 +55,9 @@ class XgimiPJLinkConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         errors: dict[str, str] = {}
         if user_input is not None:
+            # also catches an entry that was moved to this address by "Reconfigure"
+            self._async_abort_entries_match(
+                {CONF_HOST: user_input[CONF_HOST], CONF_PORT: user_input[CONF_PORT]})
             try:
                 await PJLinkClient(user_input[CONF_HOST], user_input[CONF_PORT]).get_power()
             except PJLinkError:
@@ -72,12 +81,24 @@ class XgimiPJLinkConfigFlow(ConfigFlow, domain=DOMAIN):
         entry = self._get_reconfigure_entry()
         errors: dict[str, str] = {}
         if user_input is not None:
+            address = (user_input[CONF_HOST], user_input[CONF_PORT])
+            for other in self._async_current_entries():
+                if other.entry_id != entry.entry_id and address == (
+                        other.data.get(CONF_HOST), other.data.get(CONF_PORT)):
+                    return self.async_abort(reason="already_configured")
             try:
-                await PJLinkClient(user_input[CONF_HOST], user_input[CONF_PORT]).get_power()
+                await PJLinkClient(*address).get_power()
             except PJLinkError:
                 errors["base"] = "cannot_connect"
             else:
-                return self.async_update_reload_and_abort(entry, data_updates=user_input)
+                # A loaded entry reloads itself through its update listener. One that
+                # never loaded (the old address stopped answering) has no listener yet.
+                reloads_itself = entry.state is ConfigEntryState.LOADED
+                self.hass.config_entries.async_update_entry(
+                    entry, data={**entry.data, **user_input})
+                if not reloads_itself:
+                    self.hass.config_entries.async_schedule_reload(entry.entry_id)
+                return self.async_abort(reason="reconfigure_successful")
         if user_input is None:
             # after an address change the projector answers the search from its new one
             user_input = await self._found() or dict(entry.data)

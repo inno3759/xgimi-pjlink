@@ -110,6 +110,13 @@ class ClientTests(unittest.IsolatedAsyncioTestCase):
         self.fp.connected = set()
         self.assertIsNone(await self.c.get_resolution())
 
+    async def test_no_reply_to_an_optional_query_is_not_an_error(self):
+        """A projector that ignores these Class 2 queries must still be usable."""
+        self.fp.unanswered = {"LKUP", "INNM", "IRES"}
+        self.assertIsNone(await self.c.get_mac())
+        self.assertIsNone(await self.c.get_input_name("31"))
+        self.assertIsNone(await self.c.get_resolution())
+
     async def test_mac_address(self):
         self.assertEqual(await self.c.get_mac(), "aa:bb:cc:00:11:22")
         self.fp.power = "0"

@@ -143,8 +143,20 @@ class QuirkTests(unittest.TestCase):
         self.assertEqual(self.ask("%1INPT 34"), "%1INPT=ERR2")
         self.assertEqual(self.fp.input, "31")
 
-    def test_no_signal_reply_reaches_the_client_as_err3(self):
+    def test_no_signal_while_on_reports_an_input_not_an_error(self):
+        """An error here makes Home Assistant's core integration show the projector as off."""
         self.fp.connected = set()
+        self.assertEqual(self.ask("%1INPT ?"), "%1INPT=31")
+
+    def test_no_signal_reports_the_last_input_the_projector_named(self):
+        self.fp.connected = {"32"}
+        self.assertEqual(self.ask("%1INPT ?"), "%1INPT=32")
+        self.fp.connected = set()
+        self.ask("%1AVMT 10")           # a command clears the proxy's short query cache
+        self.assertEqual(self.ask("%1INPT ?"), "%1INPT=32")
+
+    def test_input_query_in_standby_is_unavailable_time(self):
+        self.fp.power = "0"
         self.assertEqual(self.ask("%1INPT ?"), "%1INPT=ERR3")
 
     def test_input_query_reports_the_input_that_was_set(self):

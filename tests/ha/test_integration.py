@@ -79,6 +79,27 @@ async def test_selected_source_is_forgotten_when_the_projector_goes_off(hass, en
     assert hass.states.get(PLAYER).attributes["source"] == "HDMI1"
 
 
+async def test_selected_source_shows_at_once_while_the_projector_is_busy_switching(
+        hass, entry, projector):
+    projector.unanswered = {"%2INPT ?"}
+    await player(hass, "select_source", source="HDMI2")
+    assert projector.input == "32"
+    assert hass.states.get(PLAYER).attributes["source"] == "HDMI2"
+
+
+async def test_selected_source_is_forgotten_when_the_projector_drops_off_the_network(
+        hass, entry, projector):
+    await player(hass, "select_source", source="HDMI2")
+    projector.unanswered = {"POWR"}
+    await refresh(hass, entry)
+    await refresh(hass, entry)
+    assert hass.states.get(PLAYER).state == "unavailable"
+    projector.unanswered = set()
+    projector.input = "31"
+    await refresh(hass, entry)
+    assert hass.states.get(PLAYER).attributes["source"] == "HDMI1"
+
+
 async def test_no_signal_on_any_input_shows_no_source(hass, entry, projector):
     projector.connected = set()
     await refresh(hass, entry)
@@ -142,6 +163,31 @@ async def test_only_the_power_state_is_polled_while_a_power_change_is_pending(
     projector.log.clear()
     await refresh(hass, entry)
     assert projector.log == ["%1POWR ?"]
+
+
+async def test_fast_polling_stops_when_the_projector_never_shows_the_power_change(
+        hass, entry, projector):
+    """Turned off, then gone from the network: don't keep polling every 2 s."""
+    projector.power_report_lag = 9
+    await player(hass, "turn_off")
+    assert entry.runtime_data.update_interval <= timedelta(seconds=3)
+    entry.runtime_data._power_deadline = 0.0      # the 20 s window is over
+    projector.unanswered = {"POWR"}
+    await refresh(hass, entry)
+    await refresh(hass, entry)
+    assert hass.states.get(PLAYER).state == "unavailable"
+    assert entry.runtime_data.update_interval >= timedelta(seconds=10)
+
+
+async def test_a_power_error_that_stays_makes_the_projector_unavailable(hass, entry, projector):
+    projector.suspending = True
+    await refresh(hass, entry)
+    assert hass.states.get(PLAYER).state == "on"
+    await refresh(hass, entry)
+    assert hass.states.get(PLAYER).state == "unavailable"
+    projector.suspending = False
+    await refresh(hass, entry)
+    assert hass.states.get(PLAYER).state == "on"
 
 
 async def test_power_error_while_suspending_keeps_the_last_state(hass, entry, projector):
@@ -248,9 +294,61 @@ async def test_reconfigure_moves_the_entry_to_a_new_address(hass, entry):
         assert result["type"] is FlowResultType.ABORT
         assert result["reason"] == "reconfigure_successful"
         assert entry.data["port"] == moved.port
+        assert entry.runtime_data.client.port == moved.port
         assert er.async_get(hass).async_get(PLAYER).id == entity_id_before
         assert hass.states.get(PLAYER).state == "on"
-        assert "%1POWR ?" in moved.log
+        assert moved.log.count("%1NAME ?") == 1, "the entry must be set up once, not twice"
+    finally:
+        await moved.stop()
+
+
+async def test_reconfigure_revives_an_entry_whose_projector_moved(hass, projector):
+    """The usual case: the old address stopped answering, so the entry never loaded."""
+    config_entry = MockConfigEntry(domain=DOMAIN, title="XGIMI Titan Noir Max",
+                                   data={"host": "127.0.0.1", "port": 1}, unique_id="moved")
+    config_entry.add_to_hass(hass)
+    assert not await hass.config_entries.async_setup(config_entry.entry_id)
+    result = await config_entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"host": "127.0.0.1", "port": projector.port})
+    await hass.async_block_till_done()
+    assert result["reason"] == "reconfigure_successful"
+    assert hass.states.get(PLAYER).state == "on"
+
+
+async def test_reconfigure_rejects_the_address_of_another_projector(hass, entry, projector):
+    other = FakeProjector()
+    await other.start()
+    try:
+        second = MockConfigEntry(domain=DOMAIN, title="Second projector",
+                                 data={"host": "127.0.0.1", "port": other.port},
+                                 unique_id=f"127.0.0.1:{other.port}")
+        second.add_to_hass(hass)
+        result = await second.start_reconfigure_flow(hass)
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"host": "127.0.0.1", "port": projector.port})
+        assert result["type"] is FlowResultType.ABORT
+        assert result["reason"] == "already_configured"
+        assert second.data["port"] == other.port
+    finally:
+        await other.stop()
+
+
+async def test_user_flow_rejects_an_address_an_entry_was_moved_to(hass, entry):
+    """After a reconfigure the entry's unique ID still names the old address."""
+    moved = FakeProjector()
+    await moved.start()
+    try:
+        result = await entry.start_reconfigure_flow(hass)
+        await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"host": "127.0.0.1", "port": moved.port})
+        await hass.async_block_till_done()
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": SOURCE_USER})
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"host": "127.0.0.1", "port": moved.port})
+        assert result["type"] is FlowResultType.ABORT
+        assert result["reason"] == "already_configured"
     finally:
         await moved.stop()
 
