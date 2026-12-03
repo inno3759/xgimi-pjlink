@@ -1,0 +1,8 @@
+services:
+  pjlink-proxy:
+    image: ghcr.io/inno3759/xgimi-pjlink-proxy:latest
+    container_name: pjlink-proxy
+    restart: unless-stopped
+    ports:
+      - "4352:4352"          # point your PJLink client at <this-host>:4352
+    env_file: .env

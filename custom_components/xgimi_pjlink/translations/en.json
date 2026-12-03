@@ -1,0 +1,33 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "XGIMI projector (PJLink)",
+        "description": "Turn on PJLink on the projector first (Settings > beta features).",
+        "data": {
+          "host": "Projector IP address",
+          "port": "PJLink port"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Could not reach the projector. Check the IP and that PJLink is turned on."
+    },
+    "abort": {
+      "already_configured": "This projector is already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "data": {
+          "scan_interval": "Polling interval while on (seconds)",
+          "off_scan_interval": "Polling interval while off (seconds)"
+        },
+        "data_description": {
+          "off_scan_interval": "How often to check whether the projector was turned on (e.g. with the remote). Higher values mean fewer queries but a slower update."
+        }
+      }
+    }
+  }
+}
