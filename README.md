@@ -41,17 +41,23 @@ If your model or firmware behaves differently, please open an issue.
 
 ### Install from the Marketplace (Home Assistant 2026.11 and later)
 
+[![Open your Home Assistant instance and open this repository in the Marketplace.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=inno3759&repository=xgimi-pjlink&category=integration)
+
+The button opens this repository in your Home Assistant's Marketplace; install **XGIMI PJLink** and restart. Or by hand:
+
 1. **Settings → Marketplace**, open the ⋮ menu, then **Custom repositories**.
 2. Under **Add from a GitHub link**, paste `https://github.com/inno3759/xgimi-pjlink` and pick the type **Integration**. Home Assistant asks you to connect GitHub the first time.
 3. Install **XGIMI PJLink** and restart Home Assistant.
 
-On older versions, use HACS the same way, or copy `custom_components/xgimi_pjlink` into `<config>/custom_components/` and restart.
+On older versions, use HACS the same way ([open in HACS](https://my.home-assistant.io/redirect/hacs_repository/?owner=inno3759&repository=xgimi-pjlink&category=integration)), or copy `custom_components/xgimi_pjlink` into `<config>/custom_components/` and restart.
 
 ### Set up
 
 1. On the projector, turn on PJLink: **Settings → beta features**.
 2. Give the projector a fixed IP in your router.
-3. In Home Assistant, go to **Settings → Devices & services → Add integration → XGIMI PJLink**, then enter the projector's IP. The port is 4352. If Home Assistant finds the projector on your network, the IP is already filled in.
+3. In Home Assistant, go to **Settings → Devices & services → Add integration → XGIMI PJLink** (or use the button below), then enter the projector's IP. The port is 4352. If Home Assistant finds the projector on your network, the IP is already filled in.
+
+   [![Open your Home Assistant instance and start setting up XGIMI PJLink.](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=xgimi_pjlink)
 
 That's all. You get one device with:
 
