@@ -13,7 +13,7 @@ This repository works around that in two ways:
 
 ## What works
 
-Tested on a **Titan Noir Max, firmware v1.3.38 (beta)** on 2026-12-03, PJLink enabled, no password. Every ✅, ⚠️ and ❌ below was checked on the projector.
+Tested on a **Titan Noir Max, firmware v1.3.38 (beta)** on 2026-12-03, PJLink enabled, no password. Every ✅, ⚠️ and ❌ below was checked on the projector. **Firmware v1.3.44** (2026-12-13): every PJLink reply is the same as on v1.3.38, and the integration works unchanged (power, input, volume and picture mute re-checked).
 
 | Function | Status |
 |---|---|
